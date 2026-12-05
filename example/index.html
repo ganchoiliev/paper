@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>paper: a sheet of paper for the web</title>
+<!--
+  P1 to P3 of PAPER.md in one page. A sheet of simulated paper: it starts as a
+  crumpled ball, opens when touched, can be folded by dragging its bottom
+  third up and its top third down, and is lit by one lamp. Both sides are live
+  page elements where the browser supports HTML-in-Canvas and a painted copy of
+  them everywhere else (add ?live=0 to see that here).
+-->
+<style>
+  @font-face { font-family: "Host Grotesk"; src: url("fonts/host-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 300 800; font-display: block; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0d0d10; overflow: hidden; overscroll-behavior: none; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #away { position: fixed; left: -2000px; top: 0; visibility: hidden; }
+  .side { position: relative; width: 420px; height: 594px; color: #17170f; background: #f7e23c; font-family: "Host Grotesk", sans-serif; line-height: 1.2; }
+  .side section { position: relative; height: 198px; padding: 20px 26px; }
+  .side p, .side div { margin: 0; }
+  .bar { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
+  .bar b { font-weight: 800; letter-spacing: 0.06em; }
+  .field { display: flex; align-items: baseline; gap: 22px; border-bottom: 2px solid #17170f; padding-bottom: 7px; }
+  .field small { font-size: 13px; font-weight: 600; opacity: 0.72; }
+  .field span { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
+  .front .to { margin-top: 28px; }
+  .hint { padding-top: 12px; font-size: 13px; font-weight: 500; opacity: 0.72; }
+  .note { font-size: 30px; font-weight: 500; letter-spacing: -0.02em; }
+  .front .from span { font-size: 22px; }
+  .strip { position: absolute; left: 0; right: 0; bottom: 0; height: 64px; display: flex; align-items: center; padding: 0 26px; background: #17170f; color: #f7e23c; font-size: 22px; font-weight: 700; }
+  .back { background: #2440e6; color: #f7e23c; }
+  .lining .line { font-size: 13px; font-weight: 600; }
+  .lining .big { position: absolute; left: 20px; bottom: 14px; font-size: 128px; font-weight: 800; letter-spacing: -0.04em; line-height: 0.8; }
+  .face .to { font-size: 13px; font-weight: 600; }
+  .face .name { margin-top: 2px; font-size: 64px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.08; }
+  .face .state { padding-top: 6px; font-size: 13px; font-weight: 600; }
+  .seal { position: absolute; right: 26px; top: 22px; width: 58px; height: 58px; border-radius: 50%; background: linear-gradient(#f7e23c 0% 31.5%, #2440e6 31.5% 35%, #f7e23c 35% 65%, #2440e6 65% 68.5%, #f7e23c 68.5% 100%); }
+  .back .strip { height: 58px; background: #f7e23c; color: #2440e6; }
+  #ui { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; gap: 10px; justify-content: center; align-items: center; font: 600 14px "Host Grotesk", system-ui, sans-serif; color: #9a9ba6; }
+  #ui button { border: 0; border-radius: 0; background: #f7e23c; color: #17170f; font: inherit; font-weight: 700; padding: 10px 18px; cursor: pointer; }
+  #ui button.quiet { background: none; color: #c9cad2; box-shadow: inset 0 0 0 1.5px #55565f; }
+  #readout { position: fixed; left: 12px; top: 10px; margin: 0; font: 12px/1.45 ui-monospace, monospace; color: #70727c; white-space: pre; pointer-events: none; }
+  [data-shot] #ui, [data-shot] #readout { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c" content="drawable">
+  <article class="side front" id="front" drawable>
+    <section><div class="bar"><span>&#9679; Not sent</span><b>PLICO</b></div><div class="field to"><small>To</small><span>Mara</span></div><p class="hint">This one stayed in drafts.</p></section>
+    <section><div class="note">I never told you the day you drove me to the station was the best part of that year.</div></section>
+    <section><div class="field from"><small>From</small><span>G.</span></div><div class="strip">Fold</div></section>
+  </article>
+  <article class="side back" id="back" drawable>
+    <section class="lining"><span class="line">Letters in three folds.</span><span class="big">PLICO</span></section>
+    <section class="spine"></section>
+    <section class="face"><div class="to">To</div><div class="name">Mara</div><div class="state">Folded, not sent</div><span class="seal"></span><div class="strip">Send it</div></section>
+  </article>
+</canvas>
+<div id="away"></div>
+<p id="readout"></p>
+<div id="ui"><button id="go" type="button">Open</button><button id="again" class="quiet" type="button">Crumple</button><span id="say">or use your hand</span></div>
+
+<script type="module">
+import { createPaper } from "./paper/engine.js";
+import { paintSide } from "./paper/paint.js";
+import { W, H } from "./paper/sim.js";
+
+const q = new URLSearchParams(location.search), num = (k) => (q.has(k) ? Number(q.get(k)) : undefined);
+if (q.has("shot")) document.documentElement.dataset.shot = "";
+const canvas = document.getElementById("c"), sides = [document.getElementById("front"), document.getElementById("back")];
+const paper = createPaper(canvas, { seed: num("seed") ?? 11, tune: { bend: num("bend"), folds: num("folds"), wild: num("wild"), across: num("across"), ball: num("ball"), soft: num("soft") } });
+for (const k of ["gravity", "drag", "twist", "shear"]) if (q.has(k)) paper.sheet[k] = num(k);
+for (const k of ["crease", "through", "sheen"]) if (q.has(k)) paper.look[k] = num(k);
+
+// The two sides of the sheet: the page itself where the browser can draw an element into WebGL, a painting of it where it cannot.
+const still = q.has("still");
+const probe = document.createElement("canvas"); probe.setAttribute("content", "drawable");
+const live = probe.content === "drawable" && q.get("live") !== "0";
+await document.fonts.ready;
+if (live) {
+  const upload = () => sides.forEach((el, which) => paper.view.side(which, (gl, size) => {
+    const s = canvas.getElementImageDefaultSize(el), w = Math.ceil(s.width), h = Math.ceil(s.height);
+    if (w !== size[0] || h !== size[1]) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); size[0] = w; size[1] = h; }
+    gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el);
+  }));
+  canvas.addEventListener("paint", () => { upload(); paper.touch(); if (still) paper.draw(true); });
+} else {
+  document.getElementById("away").append(...sides);
+  sides.forEach((el, which) => paper.view.side(which, (gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, paintSide(el, 3))));
+}
+
+function layout() {
+  paper.view.resize();
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  paper.place(w / 2, h / 2 - 16, Math.min(1.5, (w - 28) / W, (h - 150) / H));
+  if (live) canvas.requestPaint?.();
+}
+addEventListener("resize", layout); layout();
+
+// The hand.
+canvas.addEventListener("pointerdown", (e) => { if (paper.press(e.clientX, e.clientY)) { canvas.setPointerCapture(e.pointerId); run(); } });
+canvas.addEventListener("pointermove", (e) => { paper.drag(e.clientX, e.clientY); });
+for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => { paper.release(); run(); });
+const go = document.getElementById("go"), label = () => { go.textContent = paper.mode === "ball" ? "Open" : paper.S.bottom > 0.5 ? "Unfold" : "Fold"; };
+go.addEventListener("click", () => { if (paper.mode === "ball" || paper.S.bottom > 0.5) paper.open(); else paper.fold(); run(); });
+document.getElementById("again").addEventListener("click", () => { paper.ball(); run(); });
+
+// Time. The loop stops when the paper is at rest and starts again when it is touched.
+let running = false, cost = 0, frames = 0, last = performance.now(), then = last;
+const readout = document.getElementById("readout");
+function tick(t) {
+  const dt = Math.min(0.05, Math.max(0, (t - then) / 1000)); then = t;
+  const t0 = performance.now(), more = paper.step(dt); cost = cost * 0.9 + (performance.now() - t0) * 0.1;
+  paper.draw(); label(); frames++;
+  if (t - last > 500) { readout.textContent = `${live ? "live page" : "painted page"} · ${paper.state}\nphysics ${cost.toFixed(2)} ms · ${Math.round((frames * 1000) / (t - last))} fps`; frames = 0; last = t; }
+  if (more) requestAnimationFrame(tick); else { running = false; readout.textContent = `${live ? "live page" : "painted page"} · ${paper.state}\nat rest`; }
+}
+function run() { if (still || running) return; running = true; last = then = performance.now(); frames = 0; requestAnimationFrame(tick); }
+
+/** For the test harness: let n sixtieths of a second pass, then draw once. */
+window.paper = Object.assign(paper, { live, advance(n) { for (let k = 0; k < n; k++) paper.step(); paper.draw(true); label(); return { state: paper.state, bottom: paper.S.bottom, top: paper.S.top, tilt: paper.look.tilt }; }, time() { const t0 = performance.now(); for (let k = 0; k < 60; k++) paper.step(); return (performance.now() - t0) / 60; } });
+if (still) paper.draw(true); else { run(); if (!q.has("wait")) setTimeout(() => { if (paper.mode === "ball") { paper.open(); run(); } }, 900); }
+document.documentElement.dataset.ready = "1";
+</script>
+</body>
+</html>
