@@ -66,7 +66,7 @@ await paper.go("sealed");  // the sheet folds in three
 
 Where the browser has HTML-in-Canvas, the live page is the texture. That is Chrome 157 and later at the time of writing. Every other browser with WebGL2 gets the same paper painted from the page, with the page's own words over it at rest. With no WebGL2 the example shows the two sides as a plain page.
 
-All three were run in Chrome 158, the painted one by switching HTML-in-Canvas off with `?path=painted`. Safari, Firefox and real phones have not been tested yet.
+The example was run on all three in Chrome 158, and its painted path in Firefox 150 and in WebKit 26.4 (Playwright's builds, on Linux, with software rendering). Safari itself and real phones have not been tested yet.
 
 ## Licence
 

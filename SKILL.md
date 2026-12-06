@@ -152,4 +152,4 @@ Most of these were found by getting them wrong first. Break one and the sheet tu
 7. With WebGL off, the page still shows both sides.
 8. No errors in the console on any of these.
 
-HTML-in-Canvas is new and its API may still change. This was built and tested against Chrome 158 in December 2026. If the live path stops drawing, check `supportsHtmlInCanvas()` and the few calls at the top of `paper/index.js` first.
+HTML-in-Canvas is new and its API may still change. This was built and tested against Chrome 158 in December 2026, and the painted path was run in Firefox 150 and WebKit 26.4. If the live path stops drawing, check `supportsHtmlInCanvas()` and the few calls at the top of `paper/index.js` first.
