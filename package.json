@@ -1,0 +1,10 @@
+{
+  "name": "paper",
+  "version": "1.0.0",
+  "description": "A sheet of paper for the web: a crumpled ball that opens, a page you can type on, a letter you fold by hand. Plain WebGL2, no dependencies.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": "./paper/index.js",
+  "types": "./paper/index.d.ts"
+}

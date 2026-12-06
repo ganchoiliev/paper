@@ -3,127 +3,287 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
+<meta name="theme-color" content="#2440e6">
 <title>paper: a sheet of paper for the web</title>
 <!--
-  P1 to P3 of PAPER.md in one page. A sheet of simulated paper: it starts as a
-  crumpled ball, opens when touched, can be folded by dragging its bottom
-  third up and its top third down, and is lit by one lamp. Both sides are live
-  page elements where the browser supports HTML-in-Canvas and a painted copy of
-  them everywhere else (add ?live=0 to see that here).
+  One sheet of simulated paper. It arrives as a crumpled ball, opens, can be
+  typed on, and folds in three by its button or by hand.
+
+  Both sides of the sheet are the two <article> elements below: ordinary HTML
+  and CSS. Where the browser has HTML-in-Canvas they stay inside the canvas
+  and are drawn onto the paper live. Everywhere else the script moves them to
+  the place the sheet rests, and the paper carries a painting of them while it
+  moves. Add ?path=painted to see that in a browser that can do both.
+
+  The canvas is see-through and draws only the paper and its shadow. The room
+  is this page: two full-screen layers, one per colour.
 -->
 <style>
   @font-face { font-family: "Host Grotesk"; src: url("fonts/host-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 300 800; font-display: block; }
+
+  :root { --yellow: #f7e23c; --blue: #2440e6; --ink: #17170f; }
   *, *::before, *::after { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0d0d10; overflow: hidden; overscroll-behavior: none; }
-  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #away { position: fixed; left: -2000px; top: 0; visibility: hidden; }
-  .side { position: relative; width: 420px; height: 594px; color: #17170f; background: #f7e23c; font-family: "Host Grotesk", sans-serif; line-height: 1.2; }
-  .side section { position: relative; height: 198px; padding: 20px 26px; }
-  .side p, .side div { margin: 0; }
-  .bar { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
-  .bar b { font-weight: 800; letter-spacing: 0.06em; }
-  .field { display: flex; align-items: baseline; gap: 22px; border-bottom: 2px solid #17170f; padding-bottom: 7px; }
-  .field small { font-size: 13px; font-weight: 600; opacity: 0.72; }
-  .field span { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
-  .front .to { margin-top: 28px; }
-  .hint { padding-top: 12px; font-size: 13px; font-weight: 500; opacity: 0.72; }
-  .note { font-size: 30px; font-weight: 500; letter-spacing: -0.02em; }
-  .front .from span { font-size: 22px; }
-  .strip { position: absolute; left: 0; right: 0; bottom: 0; height: 64px; display: flex; align-items: center; padding: 0 26px; background: #17170f; color: #f7e23c; font-size: 22px; font-weight: 700; }
-  .back { background: #2440e6; color: #f7e23c; }
-  .lining .line { font-size: 13px; font-weight: 600; }
-  .lining .big { position: absolute; left: 20px; bottom: 14px; font-size: 128px; font-weight: 800; letter-spacing: -0.04em; line-height: 0.8; }
-  .face .to { font-size: 13px; font-weight: 600; }
-  .face .name { margin-top: 2px; font-size: 64px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.08; }
-  .face .state { padding-top: 6px; font-size: 13px; font-weight: 600; }
-  .seal { position: absolute; right: 26px; top: 22px; width: 58px; height: 58px; border-radius: 50%; background: linear-gradient(#f7e23c 0% 31.5%, #2440e6 31.5% 35%, #f7e23c 35% 65%, #2440e6 65% 68.5%, #f7e23c 68.5% 100%); }
-  .back .strip { height: 58px; background: #f7e23c; color: #2440e6; }
-  #ui { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; gap: 10px; justify-content: center; align-items: center; font: 600 14px "Host Grotesk", system-ui, sans-serif; color: #9a9ba6; }
-  #ui button { border: 0; border-radius: 0; background: #f7e23c; color: #17170f; font: inherit; font-weight: 700; padding: 10px 18px; cursor: pointer; }
-  #ui button.quiet { background: none; color: #c9cad2; box-shadow: inset 0 0 0 1.5px #55565f; }
-  #readout { position: fixed; left: 12px; top: 10px; margin: 0; font: 12px/1.45 ui-monospace, monospace; color: #70727c; white-space: pre; pointer-events: none; }
-  [data-shot] #ui, [data-shot] #readout { display: none; }
+  html { background: var(--blue); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* What shows past the ends of the page when it is pulled is the room too. */
+  html:has(.stage[data-side="folded"]) { background: var(--yellow); }
+  body { margin: 0; font-family: "Host Grotesk", system-ui, sans-serif; }
+
+  /* ---------- The stage ---------- */
+  .stage {
+    /* The sheet is as tall as the screen allows, in the A-series ratio. Its three panels are whole pixels,
+       so each crease lands between two rows of them. --u is one unit of the 420-wide sheet the engine thinks in. */
+    --ph: min(264px, (100dvh - 210px) / 3, (100vw - 24px) * 0.4714);
+    --h: calc(var(--ph) * 3);
+    --w: calc(var(--h) / 1.41428);
+    --u: calc(var(--w) / 420);
+    /* What the paper's shadow is made of in this room, for the canvas: red green blue, and how deep it goes. */
+    --shade: 9 18 92;
+    --shadow-depth: 0.66;
+    --flood: 0;
+    --type: var(--yellow);
+    position: relative; min-height: 100dvh; overflow: hidden;
+    display: grid; grid-template-rows: auto 1fr auto; justify-items: center;
+    color: var(--type);
+  }
+  @supports (width: round(down, 1px, 1px)) {
+    .stage { --ph: round(down, min(264px, (100dvh - 210px) / 3, (100vw - 24px) * 0.4714), 1px); --w: round(calc(var(--h) / 1.41428), 1px); }
+  }
+  .stage[data-side="folded"] { --flood: 1; --type: var(--blue); --shade: 128 98 0; --shadow-depth: 0.5; }
+
+  /* ---------- The room ----------
+     Two walls, the yellow one in front and let out from the middle of the letter in a growing circle.
+     Blue and yellow are opposites, so a fade between them would pass through grey. A moving edge does not. */
+  @property --flood { syntax: "<number>"; inherits: true; initial-value: 0; }
+  .stage[data-ready] { transition: --flood 0.9s cubic-bezier(0.45, 0, 0.2, 1); }
+  .room {
+    --wall: #2440e6; --pool: #4160ff; --edge: #1a30bc;
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background: radial-gradient(100vmax 90vmax at var(--fx, 50%) calc(var(--fy, 50%) - 8vh), var(--pool), var(--wall) 46%, var(--edge) 100%);
+  }
+  .room.folded {
+    --wall: #f7e23c; --pool: #fff27a; --edge: #eccf1c;
+    clip-path: circle(calc(var(--flood) * var(--reach, 150vmax)) at var(--fx, 50%) var(--fy, 50%));
+  }
+
+  /* ---------- The canvas ---------- */
+  .paper { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; }
+  .stage[data-path="plain"] .paper { display: none; }
+  /* The paper is folded with a finger, so a finger on it must not scroll or zoom the page instead. */
+  .paper, .paper *, .stage[data-path="painted"] .side, .stage[data-path="painted"] .side * { touch-action: none; }
+
+  .top, .middle, .foot { position: relative; z-index: 1; width: 100%; }
+  .top, .foot { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 18px 22px; font-size: 13px; font-weight: 600; transition: color 0.3s 0.25s; }
+  .top b { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+  .stage a { color: inherit; text-underline-offset: 3px; }
+  .stage a:focus-visible, .under button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+  /* Nothing laid over the canvas may catch a press meant for the paper. */
+  .middle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; pointer-events: none; }
+  .slot { position: relative; width: var(--w); height: var(--h); }
+  .under { margin: 0; min-height: 2.5em; max-width: 38em; padding: 0 16px; text-align: center; text-wrap: balance; font-size: 15px; font-weight: 500; line-height: 1.25; pointer-events: auto; transition: color 0.3s 0.25s; }
+
+  /* ---------- The painted path ----------
+     While the paper moves, the page's own two sides are out of sight and the paper carries a painting of them.
+     When it lies still, the side in use is put exactly over it with everything but its words made clear, so the
+     lit sheet shows through and the text on it is the browser's own. The canvas says which side, in data-rest.
+     While a picture is being painted (data-painting, set by the engine) the true colours are back. */
+  .stage[data-path="painted"] .side, .stage[data-path="plain"] .side { position: absolute; left: 0; visibility: hidden; }
+  .stage[data-path="painted"] .front, .stage[data-path="plain"] .front { top: 0; }
+  /* Folded, what faces up is the bottom third of the back, lying over the middle of the sheet. */
+  .stage[data-path="painted"] .back, .stage[data-path="plain"] .back { top: calc(var(--ph) * -1); clip-path: inset(66.6667% 0 0 0); }
+  .stage[data-path="painted"] .paper[data-rest="open"] ~ .middle .front,
+  .stage[data-path="painted"] .paper[data-rest="sealed"] ~ .middle .back { visibility: visible; pointer-events: auto; }
+  .stage[data-path="painted"]:not([data-painting]) .side,
+  .stage[data-path="painted"]:not([data-painting]) .side * { background: transparent; border-color: transparent; }
+  /* No WebGL2 at all: the same two sides as a plain page, swapped without a fold. */
+  .stage[data-path="plain"][data-phase="open"] .front, .stage[data-path="plain"][data-phase="sealed"] .back { visibility: visible; pointer-events: auto; }
+
+  /* ---------- The sheet ----------
+     Flat colour, rules, discs and type: that is all the painter knows how to copy (paper/paint.js). */
+  .side { width: var(--w); height: var(--h); overflow: hidden; font-family: "Host Grotesk", system-ui, sans-serif; line-height: 1.2; -webkit-font-smoothing: antialiased; }
+  .side section { position: relative; height: var(--ph); padding: calc(var(--u) * 20) calc(var(--u) * 26) 0; }
+  .side p { margin: 0; }
+  .side input, .side textarea { display: block; width: 100%; margin: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; resize: none; caret-color: currentColor; }
+  .side input::placeholder, .side textarea::placeholder { color: rgb(23 23 15 / 0.66); opacity: 1; }
+  .side button { border: 0; border-radius: 0; margin: 0; font: inherit; cursor: pointer; }
+  .side :focus-visible { outline: 2px solid var(--blue); outline-offset: 5px; }
+  /* The strips run to the edge of the sheet, so their focus ring is drawn inside them. */
+  .side .strip:focus-visible { outline: 3px solid currentColor; outline-offset: -8px; }
+
+  .front { background: var(--yellow); color: var(--ink); }
+  .bar { display: flex; justify-content: space-between; font-size: calc(var(--u) * 12.5); font-weight: 600; }
+  .bar b { font-weight: 800; }
+  .field { display: flex; align-items: baseline; gap: calc(var(--u) * 22); margin-top: calc(var(--u) * 28); border-bottom: calc(var(--u) * 2) solid var(--ink); padding-bottom: calc(var(--u) * 7); }
+  .field small { font-size: calc(var(--u) * 13); font-weight: 600; }
+  .field input { font-size: calc(var(--u) * 32); font-weight: 700; letter-spacing: -0.02em; }
+  .hint { padding-top: calc(var(--u) * 12); font-size: calc(var(--u) * 13); font-weight: 500; }
+  .front textarea { height: calc(var(--u) * 164); overflow: hidden; font-size: calc(var(--u) * 26); font-weight: 500; letter-spacing: -0.02em; }
+  .strip { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; width: 100%; height: calc(var(--u) * 62); padding: 0 calc(var(--u) * 26); background: var(--ink); color: var(--yellow); font-size: calc(var(--u) * 22); font-weight: 700; text-align: left; }
+
+  .back { background: var(--blue); color: var(--yellow); }
+  .line { font-size: calc(var(--u) * 13); font-weight: 600; }
+  .big { position: absolute; left: calc(var(--u) * 20); bottom: calc(var(--u) * 16); font-size: calc(var(--u) * 132); font-weight: 800; letter-spacing: -0.05em; line-height: 0.8; }
+  .name { margin-top: calc(var(--u) * 2); overflow: hidden; white-space: nowrap; font-size: calc(var(--u) * 60); font-weight: 700; letter-spacing: -0.03em; line-height: 1.08; }
+  /* A disc with two rules across it: a sheet folded in three. Hard-edged bands are the one gradient the painter copies. */
+  .seal { position: absolute; right: calc(var(--u) * 26); top: calc(var(--u) * 22); width: calc(var(--u) * 58); height: calc(var(--u) * 58); border-radius: 50%; background: linear-gradient(#f7e23c 0% 31.5%, #2440e6 31.5% 35%, #f7e23c 35% 65%, #2440e6 65% 68.5%, #f7e23c 68.5% 100%); }
+  .back .strip { height: calc(var(--u) * 58); background: var(--yellow); color: var(--blue); }
+
+  @media (prefers-reduced-motion: reduce) { .stage[data-ready], .top, .foot, .under { transition: none; } }
+  @media (max-width: 520px) { .top span { display: none; } .foot { flex-wrap: wrap; gap: 6px 16px; padding-top: 10px; } }
 </style>
 </head>
 <body>
-<canvas id="c" content="drawable">
-  <article class="side front" id="front" drawable>
-    <section><div class="bar"><span>&#9679; Not sent</span><b>PLICO</b></div><div class="field to"><small>To</small><span>Mara</span></div><p class="hint">This one stayed in drafts.</p></section>
-    <section><div class="note">I never told you the day you drove me to the station was the best part of that year.</div></section>
-    <section><div class="field from"><small>From</small><span>G.</span></div><div class="strip">Fold</div></section>
-  </article>
-  <article class="side back" id="back" drawable>
-    <section class="lining"><span class="line">Letters in three folds.</span><span class="big">PLICO</span></section>
-    <section class="spine"></section>
-    <section class="face"><div class="to">To</div><div class="name">Mara</div><div class="state">Folded, not sent</div><span class="seal"></span><div class="strip">Send it</div></section>
-  </article>
-</canvas>
-<div id="away"></div>
-<p id="readout"></p>
-<div id="ui"><button id="go" type="button">Open</button><button id="again" class="quiet" type="button">Crumple</button><span id="say">or use your hand</span></div>
+<div class="stage" id="stage" data-side="open" data-phase="ball">
+  <div class="room"></div>
+  <div class="room folded"></div>
+
+  <canvas class="paper" id="paper" content="drawable">
+    <!-- The inside of the sheet. Three sections, one to a third. -->
+    <article class="side front" id="front" drawable inert>
+      <section>
+        <p class="bar"><span>A web page, on paper</span><b>paper</b></p>
+        <label class="field"><small>To</small><input id="to" maxlength="9" placeholder="Someone" autocomplete="off" spellcheck="false"></label>
+        <p class="hint">Both sides of this sheet are ordinary HTML.</p>
+      </section>
+      <section>
+        <textarea id="note" maxlength="110" aria-label="A note" placeholder="Type on the paper. It is a real text field."></textarea>
+      </section>
+      <section>
+        <p class="hint">Press the button, or take this edge and fold it yourself.</p>
+        <button class="strip" id="fold" type="button">Fold</button>
+      </section>
+    </article>
+    <!-- The outside. Its bottom third is the face of the folded letter; its top third shows when one third is folded. -->
+    <article class="side back" id="back" drawable inert>
+      <section>
+        <p class="line">A sheet of paper for the web.</p>
+        <p class="big">paper</p>
+      </section>
+      <section></section>
+      <section>
+        <p class="line">To</p>
+        <p class="name" id="name">Someone</p>
+        <span class="seal"></span>
+        <button class="strip" id="unfold" type="button">Unfold</button>
+      </section>
+    </article>
+  </canvas>
+
+  <header class="top"><b>paper</b><span>A sheet of paper for the web</span></header>
+  <div class="middle">
+    <div class="slot" id="slot"></div>
+    <p class="under" id="under" aria-live="polite">This ball of paper is a web page. Give it a second, or press it.</p>
+  </div>
+  <footer class="foot"><span id="how"></span><a href="https://github.com/ganchoiliev/paper">github.com/ganchoiliev/paper</a></footer>
+</div>
+<noscript><p style="padding: 24px; color: #f7e23c; font: 600 16px system-ui, sans-serif">The paper is drawn by a script, and scripts are off here.</p></noscript>
 
 <script type="module">
-import { createPaper } from "./paper/engine.js";
-import { paintSide } from "./paper/paint.js";
-import { W, H } from "./paper/sim.js";
+import { createPaper, supportsHtmlInCanvas } from "../paper/index.js";
 
-const q = new URLSearchParams(location.search), num = (k) => (q.has(k) ? Number(q.get(k)) : undefined);
-if (q.has("shot")) document.documentElement.dataset.shot = "";
-const canvas = document.getElementById("c"), sides = [document.getElementById("front"), document.getElementById("back")];
-const paper = createPaper(canvas, { seed: num("seed") ?? 11, tune: { bend: num("bend"), folds: num("folds"), wild: num("wild"), across: num("across"), ball: num("ball"), soft: num("soft") } });
-for (const k of ["gravity", "drag", "twist", "shear"]) if (q.has(k)) paper.sheet[k] = num(k);
-for (const k of ["crease", "through", "sheen"]) if (q.has(k)) paper.look[k] = num(k);
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), canvas = $("paper"), slot = $("slot"), front = $("front"), back = $("back");
 
-// The two sides of the sheet: the page itself where the browser can draw an element into WebGL, a painting of it where it cannot.
-const still = q.has("still");
-const probe = document.createElement("canvas"); probe.setAttribute("content", "drawable");
-const live = probe.content === "drawable" && q.get("live") !== "0";
-await document.fonts.ready;
-if (live) {
-  const upload = () => sides.forEach((el, which) => paper.view.side(which, (gl, size) => {
-    const s = canvas.getElementImageDefaultSize(el), w = Math.ceil(s.width), h = Math.ceil(s.height);
-    if (w !== size[0] || h !== size[1]) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); size[0] = w; size[1] = h; }
-    gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el);
-  }));
-  canvas.addEventListener("paint", () => { upload(); paper.touch(); if (still) paper.draw(true); });
-} else {
-  document.getElementById("away").append(...sides);
-  sides.forEach((el, which) => paper.view.side(which, (gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, paintSide(el, 3))));
+// Which way the sheet is drawn. Live: its two sides stay inside the canvas. Painted: they go where the sheet rests.
+const able = supportsHtmlInCanvas(), live = able && new URLSearchParams(location.search).get("path") !== "painted";
+if (!live) slot.append(front, back);
+stage.dataset.path = live ? "canvas" : "painted";
+$("how").innerHTML = live ? 'Drawn from the live page. <a href="?path=painted">See it painted</a>' : able ? 'Painted from the page. <a href="./">See it live</a>' : "Painted from the page (no HTML-in-Canvas here yet)";
+
+/** Where the open sheet lies on the canvas. The engine asks again whenever the canvas changes size. */
+const frame = () => {
+  const s = slot.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+  return { left: s.left - c.left, top: s.top - c.top, width: s.width, panel: s.height / 3 };
+};
+
+const SAY = {
+  ball: "This ball of paper is a web page. Give it a second, or press it.",
+  moving: "",
+  open: "Type on it. Then fold it, or drag the bottom of the sheet up yourself.",
+  half: "One third is folded. Now the other.",
+  sealed: "Folded, and the room has turned. Unfold it, or pull the flap back up.",
+};
+
+/** The page round the paper keeps up with it: which side can be used, what the line under it says, which room it lies in. */
+function show(phase) {
+  stage.dataset.phase = phase;
+  front.inert = phase !== "open";
+  back.inert = phase !== "sealed";
+  $("under").textContent = SAY[phase];
+  const side = phase === "sealed" ? "folded" : "open";
+  if (stage.dataset.side !== side) {
+    stage.dataset.side = side;
+    document.querySelector('meta[name="theme-color"]').content = side === "folded" ? "#f7e23c" : "#2440e6";
+    tint();
+  }
+}
+/** The shadow belongs to the room it falls on, so the engine is told what this room's shadow is made of. */
+function tint() {
+  if (!paper) return;
+  const style = getComputedStyle(stage), rgb = style.getPropertyValue("--shade").trim().split(/\s+/).map((n) => Number(n) / 255);
+  paper.shade(rgb, Number(style.getPropertyValue("--shadow-depth")));
+}
+const where = (state) => (state === "open" || state === "half" || state === "sealed" || state === "ball" ? state : "moving");
+
+let plain = false, opens = 0;
+/** No WebGL2, or it failed: the same two sides as a plain page. */
+function goPlain() {
+  plain = true;
+  slot.append(front, back);
+  stage.dataset.path = "plain";
+  stage.dataset.ready = "";
+  $("how").textContent = "No WebGL2 here, so this is the page without the paper";
+  SAY.open = "Type on it, then fold it.";
+  SAY.sealed = "Folded. Unfold it.";
+  show("open");
 }
 
-function layout() {
-  paper.view.resize();
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  paper.place(w / 2, h / 2 - 16, Math.min(1.5, (w - 28) / W, (h - 150) / H));
-  if (live) canvas.requestPaint?.();
+const paper = createPaper({
+  canvas, front, back, live, frame,
+  // Fingers are listened for on something that holds both sides wherever they are. The engine also marks it while it paints.
+  surface: stage,
+  start: "ball",
+  calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+  mayHandle: () => true,
+  onBall: () => open(),
+  // A hand took hold ("held"), or the paper has come to rest after being handled.
+  onHand: (what) => show(what === "held" ? "moving" : what),
+  onFirstPaint: () => { stage.dataset.ready = ""; },
+  onError: goPlain,
+});
+
+/** Ask the paper to open or fold, and wait until it lies still and can be used. */
+async function go(to) {
+  if (plain) return show(to);
+  show("moving");
+  await paper.go(to);
+  show(where(paper.state));
 }
-addEventListener("resize", layout); layout();
-
-// The hand.
-canvas.addEventListener("pointerdown", (e) => { if (paper.press(e.clientX, e.clientY)) { canvas.setPointerCapture(e.pointerId); run(); } });
-canvas.addEventListener("pointermove", (e) => { paper.drag(e.clientX, e.clientY); });
-for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => { paper.release(); run(); });
-const go = document.getElementById("go"), label = () => { go.textContent = paper.mode === "ball" ? "Open" : paper.S.bottom > 0.5 ? "Unfold" : "Fold"; };
-go.addEventListener("click", () => { if (paper.mode === "ball" || paper.S.bottom > 0.5) paper.open(); else paper.fold(); run(); });
-document.getElementById("again").addEventListener("click", () => { paper.ball(); run(); });
-
-// Time. The loop stops when the paper is at rest and starts again when it is touched.
-let running = false, cost = 0, frames = 0, last = performance.now(), then = last;
-const readout = document.getElementById("readout");
-function tick(t) {
-  const dt = Math.min(0.05, Math.max(0, (t - then) / 1000)); then = t;
-  const t0 = performance.now(), more = paper.step(dt); cost = cost * 0.9 + (performance.now() - t0) * 0.1;
-  paper.draw(); label(); frames++;
-  if (t - last > 500) { readout.textContent = `${live ? "live page" : "painted page"} · ${paper.state}\nphysics ${cost.toFixed(2)} ms · ${Math.round((frames * 1000) / (t - last))} fps`; frames = 0; last = t; }
-  if (more) requestAnimationFrame(tick); else { running = false; readout.textContent = `${live ? "live page" : "painted page"} · ${paper.state}\nat rest`; }
+function open() {
+  clearTimeout(opens);
+  if (!plain && paper.state === "ball") go("open");
 }
-function run() { if (still || running) return; running = true; last = then = performance.now(); frames = 0; requestAnimationFrame(tick); }
+$("fold").addEventListener("click", () => go("sealed"));
+$("unfold").addEventListener("click", () => go("open"));
+$("to").addEventListener("input", (e) => { $("name").textContent = e.target.value.trim() || "Someone"; });
 
-/** For the test harness: let n sixtieths of a second pass, then draw once. */
-window.paper = Object.assign(paper, { live, advance(n) { for (let k = 0; k < n; k++) paper.step(); paper.draw(true); label(); return { state: paper.state, bottom: paper.S.bottom, top: paper.S.top, tilt: paper.look.tilt }; }, time() { const t0 = performance.now(); for (let k = 0; k < 60; k++) paper.step(); return (performance.now() - t0) / 60; } });
-if (still) paper.draw(true); else { run(); if (!q.has("wait")) setTimeout(() => { if (paper.mode === "ball") { paper.open(); run(); } }, 900); }
-document.documentElement.dataset.ready = "1";
+// The room turns outward from the middle of the letter, so the page says where that is and how far the furthest corner lies.
+function mark() {
+  const s = slot.getBoundingClientRect(), r = stage.getBoundingClientRect();
+  const x = s.left + s.width / 2 - r.left, y = s.top + s.height / 2 - r.top;
+  stage.style.setProperty("--fx", `${x}px`);
+  stage.style.setProperty("--fy", `${y}px`);
+  stage.style.setProperty("--reach", `${Math.ceil(Math.hypot(Math.max(x, r.width - x), Math.max(y, r.height - y)))}px`);
+}
+new ResizeObserver(mark).observe(stage);
+addEventListener("resize", () => { mark(); paper?.resize(); });
+mark();
+
+if (paper) {
+  tint();
+  // The ball opens by itself after a moment. Add ?wait to leave it until it is pressed.
+  if (!new URLSearchParams(location.search).has("wait")) opens = setTimeout(open, 1200);
+  window.paper = paper; // for the console and for tests: paper.state
+} else goPlain();
 </script>
 </body>
 </html>
